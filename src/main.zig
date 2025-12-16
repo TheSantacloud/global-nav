@@ -52,6 +52,7 @@ pub fn main() !void {
     }
 }
 
+// TODO: I actually don't think I need yabai anymore.
 fn yabai_focus(target: []const u8) bool {
     const result = std.process.Child.run(.{
         .allocator = std.heap.page_allocator,
