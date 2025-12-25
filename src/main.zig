@@ -15,13 +15,6 @@ const Direction = enum {
             .south => "{top}",
         };
     }
-
-    fn vimEdge(self: Direction) []const u8 {
-        return switch (self) {
-            .west, .south => "b",
-            .east, .north => "t",
-        };
-    }
 };
 
 const MAX_WINDOWS = 64;
@@ -34,40 +27,24 @@ pub fn main() !void {
 
     var window_buf: [MAX_WINDOWS]platform.Window = undefined;
     const windows = platform.getWindows(&window_buf) catch return;
+    if (windows.len == 0) return;
 
-    const target = find_target(windows, dir);
-    const focused = getFocused(windows);
-
-    if (target) |t| {
+    const focused = windows[0];
+    if (find_target(windows, focused, dir)) |t| {
         _ = platform.focusWindow(t);
-    }
-
-    if (focused) |f| {
-        navigate_to_edge(f.app, dir);
+        navigate_to_edge(t.app, dir);
+    } else {
+        navigate_to_edge(focused.app, dir);
     }
 }
 
-fn getFocused(windows: []const platform.Window) ?platform.Window {
-    for (windows) |w| {
-        if (w.is_focused) return w;
-    }
-    return null;
-}
-
-fn find_target(windows: []const platform.Window, dir: Direction) ?platform.Window {
-    var focused: ?platform.Window = null;
+fn find_target(windows: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     var candidates: [MAX_WINDOWS]platform.Window = undefined;
     var count: usize = 0;
 
     for (windows) |w| {
-        if (w.is_focused) focused = w;
-    }
-
-    const f = focused orelse return null;
-
-    for (windows) |w| {
         if (w.is_focused) continue;
-        if (isHiddenUnder(w, f)) continue;
+        if (isHiddenUnder(w, focused)) continue;
         if (count < MAX_WINDOWS) {
             candidates[count] = w;
             count += 1;
@@ -75,8 +52,8 @@ fn find_target(windows: []const platform.Window, dir: Direction) ?platform.Windo
     }
     if (count == 0) return null;
 
-    const f_center_x = f.frame.x + f.frame.w / 2;
-    const f_center_y = f.frame.y + f.frame.h / 2;
+    const f_center_x = focused.frame.x + focused.frame.w / 2;
+    const f_center_y = focused.frame.y + focused.frame.h / 2;
 
     var best: ?platform.Window = null;
     var best_dist: f64 = std.math.inf(f64);
@@ -128,29 +105,8 @@ fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
 fn navigate_to_edge(app: []const u8, dir: Direction) void {
     if (!std.mem.eql(u8, app, "Ghostty")) return;
 
-    _ = std.process.Child.run(.{
-        .allocator = std.heap.page_allocator,
-        .argv = &.{ "tmux", "select-pane", "-t", dir.tmuxEdge() },
-    }) catch {};
-
-    if (is_vim_pane()) {
-        _ = std.process.Child.run(.{
-            .allocator = std.heap.page_allocator,
-            .argv = &.{ "tmux", "send-keys", "C-w", dir.vimEdge() },
-        }) catch {};
-    }
-}
-
-fn is_vim_pane() bool {
-    const result = std.process.Child.run(.{
-        .allocator = std.heap.page_allocator,
-        .argv = &.{ "tmux", "display-message", "-p", "#{pane_current_command}" },
-    }) catch return false;
-
-    var lower_buf: [256]u8 = undefined;
-    const len = @min(result.stdout.len, lower_buf.len);
-    const lower = std.ascii.lowerString(lower_buf[0..len], result.stdout[0..len]);
-    return std.mem.indexOf(u8, lower, "vim") != null;
+    var child = std.process.Child.init(&.{ "tmux", "select-pane", "-t", dir.tmuxEdge() }, std.heap.page_allocator);
+    _ = child.spawn() catch {};
 }
 
 fn win(id: u32, x: f64, y: f64, focused: bool) platform.Window {
@@ -159,22 +115,22 @@ fn win(id: u32, x: f64, y: f64, focused: bool) platform.Window {
 
 test "finds nearest window in direction" {
     const windows = &[_]platform.Window{ win(1, 200, 0, true), win(2, 0, 0, false), win(3, 400, 0, false) };
-    try std.testing.expectEqual(3, find_target(windows, .east).?.id);
-    try std.testing.expectEqual(2, find_target(windows, .west).?.id);
+    try std.testing.expectEqual(3, find_target(windows, windows[0], .east).?.id);
+    try std.testing.expectEqual(2, find_target(windows, windows[0], .west).?.id);
 }
 
 test "wraps to opposite edge when no window in direction" {
     const windows = &[_]platform.Window{ win(1, 0, 0, true), win(2, 200, 0, false) };
-    try std.testing.expectEqual(2, find_target(windows, .west).?.id);
+    try std.testing.expectEqual(2, find_target(windows, windows[0], .west).?.id);
 }
 
 test "ignores windows completely hidden under focused" {
     const windows = &[_]platform.Window{ win(1, 100, 100, true), win(2, 100, 100, false), win(3, 300, 100, false) };
-    try std.testing.expectEqual(3, find_target(windows, .east).?.id);
-    try std.testing.expectEqual(3, find_target(windows, .west).?.id);
+    try std.testing.expectEqual(3, find_target(windows, windows[0], .east).?.id);
+    try std.testing.expectEqual(3, find_target(windows, windows[0], .west).?.id);
 }
 
 test "returns null when no candidates" {
     const windows = &[_]platform.Window{win(1, 100, 0, true)};
-    try std.testing.expectEqual(null, find_target(windows, .east));
+    try std.testing.expectEqual(null, find_target(windows, windows[0], .east));
 }
