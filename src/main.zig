@@ -67,18 +67,22 @@ fn get_focus_target(allocator: std.mem.Allocator, dir: Direction) ?i64 {
         .ignore_unknown_fields = true,
     }) catch return null;
 
+    return find_target(parsed.value, dir);
+}
+
+fn find_target(windows: []const Window, dir: Direction) ?i64 {
     var focused: ?Window = null;
     var candidates: [MAX_WINDOWS]Window = undefined;
     var count: usize = 0;
 
-    for (parsed.value) |w| {
+    for (windows) |w| {
         if (!w.@"is-visible" or w.@"is-floating") continue;
         if (w.@"has-focus") focused = w;
     }
 
     const f = focused orelse return null;
 
-    for (parsed.value) |w| {
+    for (windows) |w| {
         if (!w.@"is-visible" or w.@"is-floating" or w.@"has-focus") continue;
         if (@abs(w.frame.x - f.frame.x) < 10 and @abs(w.frame.y - f.frame.y) < 10) continue;
         if (count < MAX_WINDOWS) {
@@ -162,4 +166,34 @@ fn is_vim_pane(allocator: std.mem.Allocator) bool {
     const len = @min(result.stdout.len, lower_buf.len);
     const lower = std.ascii.lowerString(lower_buf[0..len], result.stdout[0..len]);
     return std.mem.indexOf(u8, lower, "vim") != null;
+}
+
+fn win(id: i64, x: f64, y: f64, focused: bool) Window {
+    return .{ .id = id, .app = "", .@"has-focus" = focused, .@"is-visible" = true, .@"is-floating" = false, .frame = .{ .x = x, .y = y, .w = 100, .h = 100 } };
+}
+
+test "finds nearest window in direction" {
+    const windows = &[_]Window{ win(1, 200, 0, true), win(2, 0, 0, false), win(3, 400, 0, false) };
+    try std.testing.expectEqual(3, find_target(windows, .east));
+    try std.testing.expectEqual(2, find_target(windows, .west));
+}
+
+test "wraps to opposite edge when no window in direction" {
+    const windows = &[_]Window{ win(1, 0, 0, true), win(2, 200, 0, false) };
+    try std.testing.expectEqual(2, find_target(windows, .west));
+}
+
+test "ignores windows at same position" {
+    const windows = &[_]Window{ win(1, 100, 100, true), win(2, 100, 100, false), win(3, 300, 100, false) };
+    try std.testing.expectEqual(3, find_target(windows, .east));
+    try std.testing.expectEqual(3, find_target(windows, .west));
+}
+
+test "ignores floating and invisible windows" {
+    const windows = &[_]Window{
+        win(1, 100, 0, true),
+        .{ .id = 2, .app = "", .@"has-focus" = false, .@"is-visible" = true, .@"is-floating" = true, .frame = .{ .x = 200, .y = 0, .w = 100, .h = 100 } },
+        .{ .id = 3, .app = "", .@"has-focus" = false, .@"is-visible" = false, .@"is-floating" = false, .frame = .{ .x = 300, .y = 0, .w = 100, .h = 100 } },
+    };
+    try std.testing.expectEqual(null, find_target(windows, .east));
 }
