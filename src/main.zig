@@ -113,7 +113,24 @@ fn find_target(windows: []const platform.Window, focused: platform.Window, dir: 
     const use_x = dir == .west or dir == .east;
     const want_last = dir == .west or dir == .north;
 
-    std.mem.sort(platform.Window, candidates[0..count], use_x, struct {
+    var wrap_candidates: [MAX_WINDOWS]platform.Window = undefined;
+    var wrap_count: usize = 0;
+
+    for (candidates[0..count]) |cand| {
+        const dominated = if (use_x)
+            cand.frame.y + cand.frame.h <= focused.frame.y or cand.frame.y >= focused.frame.y + focused.frame.h
+        else
+            cand.frame.x + cand.frame.w <= focused.frame.x or cand.frame.x >= focused.frame.x + focused.frame.w;
+
+        if (!dominated and wrap_count < MAX_WINDOWS) {
+            wrap_candidates[wrap_count] = cand;
+            wrap_count += 1;
+        }
+    }
+
+    if (wrap_count == 0) return null;
+
+    std.mem.sort(platform.Window, wrap_candidates[0..wrap_count], use_x, struct {
         fn cmp(use_x_inner: bool, a: platform.Window, b: platform.Window) bool {
             if (use_x_inner) {
                 return if (a.frame.x != b.frame.x) a.frame.x < b.frame.x else a.frame.y < b.frame.y;
@@ -123,7 +140,7 @@ fn find_target(windows: []const platform.Window, focused: platform.Window, dir: 
         }
     }.cmp);
 
-    return if (want_last) candidates[count - 1] else candidates[0];
+    return if (want_last) wrap_candidates[wrap_count - 1] else wrap_candidates[0];
 }
 
 fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
@@ -164,4 +181,10 @@ test "ignores windows completely hidden under focused" {
 test "returns null when no candidates" {
     const windows = &[_]platform.Window{win(1, 100, 0, true)};
     try std.testing.expectEqual(null, find_target(windows, windows[0], .east));
+}
+
+test "does not wrap to windows on different axis" {
+    const windows = &[_]platform.Window{ win(1, 200, 0, true), win(2, 0, 0, false) };
+    try std.testing.expectEqual(null, find_target(windows, windows[0], .north));
+    try std.testing.expectEqual(null, find_target(windows, windows[0], .south));
 }
