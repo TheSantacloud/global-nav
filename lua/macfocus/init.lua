@@ -6,13 +6,13 @@ M.config = {
 }
 
 local directions = {
-  h = { wincmd = "h", tmux = "-L", yabai = "west", at_edge = "#{pane_at_left}" },
-  j = { wincmd = "j", tmux = "-D", yabai = "south", at_edge = "#{pane_at_bottom}" },
-  k = { wincmd = "k", tmux = "-U", yabai = "north", at_edge = "#{pane_at_top}" },
-  l = { wincmd = "l", tmux = "-R", yabai = "east", at_edge = "#{pane_at_right}" },
+  h = { wincmd = "h", tmux = "-L", dir = "west", at_edge = "#{pane_at_left}" },
+  j = { wincmd = "j", tmux = "-D", dir = "south", at_edge = "#{pane_at_bottom}" },
+  k = { wincmd = "k", tmux = "-U", dir = "north", at_edge = "#{pane_at_top}" },
+  l = { wincmd = "l", tmux = "-R", dir = "east", at_edge = "#{pane_at_right}" },
 }
 
-local function yabai_focus(dir)
+local function focus(dir)
   vim.fn.system(M.config.binary_path .. " " .. dir)
 end
 
@@ -24,12 +24,12 @@ local function navigate(dir)
     return
   end
   if not vim.env.TMUX then
-    yabai_focus(d.yabai)
+    focus(d.dir)
     return
   end
   local at_edge = vim.fn.system("tmux display-message -p '" .. d.at_edge .. "'"):gsub("%s+", "")
   if at_edge == "1" then
-    yabai_focus(d.yabai)
+    focus(d.dir)
   else
     vim.fn.system("tmux select-pane " .. d.tmux)
   end

@@ -13,6 +13,11 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
+    if (target.result.os.tag == .macos) {
+        exe.linkFramework("CoreGraphics");
+        exe.linkFramework("ApplicationServices");
+    }
+
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -28,6 +33,12 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+
+    if (target.result.os.tag == .macos) {
+        test_step.linkFramework("CoreGraphics");
+        test_step.linkFramework("ApplicationServices");
+    }
+
     const run_test = b.addRunArtifact(test_step);
     b.step("test", "Run tests").dependOn(&run_test.step);
 }
