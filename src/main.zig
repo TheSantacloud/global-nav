@@ -26,8 +26,8 @@ const Direction = enum {
 const MAX_WINDOWS = 64;
 const BUF_SIZE = 64 * 1024;
 
-const Frame = struct { x: f64, y: f64 };
-const Window = struct { id: i64, app: []const u8, @"is-visible": bool, frame: Frame };
+const Frame = struct { x: f64, y: f64, w: f64, h: f64 };
+const Window = struct { id: i64, app: []const u8, @"has-focus": bool, @"is-visible": bool, @"is-floating": bool, frame: Frame };
 
 pub fn main() !void {
     var buf: [BUF_SIZE]u8 = undefined;
@@ -39,19 +39,15 @@ pub fn main() !void {
     const dir_arg = args.next() orelse return;
     const dir = std.meta.stringToEnum(Direction, dir_arg) orelse return;
 
-    if (yabai_focus(@tagName(dir))) {
-        navigate_to_edge(allocator, dir);
-        return;
-    }
-
-    if (get_wrap_target(allocator, dir)) |wrap_id| {
+    if (get_focus_target(allocator, dir)) |target_id| {
         var id_buf: [32]u8 = undefined;
-        const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{wrap_id}) catch return;
+        const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{target_id}) catch return;
         _ = yabai_focus(id_str);
-        navigate_to_edge(allocator, dir);
     }
+    navigate_to_edge(allocator, dir);
 }
 
+// BUG: focus wrapping stopped working between tmux and other apps
 // TODO: I actually don't think I need yabai anymore.
 fn yabai_focus(target: []const u8) bool {
     const result = std.process.Child.run(.{
@@ -61,7 +57,7 @@ fn yabai_focus(target: []const u8) bool {
     return result.term == .Exited and result.term.Exited == 0;
 }
 
-fn get_wrap_target(allocator: std.mem.Allocator, dir: Direction) ?i64 {
+fn get_focus_target(allocator: std.mem.Allocator, dir: Direction) ?i64 {
     const result = std.process.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "yabai", "-m", "query", "--windows", "--space" },
@@ -71,27 +67,64 @@ fn get_wrap_target(allocator: std.mem.Allocator, dir: Direction) ?i64 {
         .ignore_unknown_fields = true,
     }) catch return null;
 
-    var visible: [MAX_WINDOWS]Window = undefined;
+    var focused: ?Window = null;
+    var candidates: [MAX_WINDOWS]Window = undefined;
     var count: usize = 0;
 
     for (parsed.value) |w| {
-        if (w.@"is-visible" and count < MAX_WINDOWS) {
-            visible[count] = w;
+        if (!w.@"is-visible" or w.@"is-floating") continue;
+        if (w.@"has-focus") focused = w;
+    }
+
+    const f = focused orelse return null;
+
+    for (parsed.value) |w| {
+        if (!w.@"is-visible" or w.@"is-floating" or w.@"has-focus") continue;
+        if (@abs(w.frame.x - f.frame.x) < 10 and @abs(w.frame.y - f.frame.y) < 10) continue;
+        if (count < MAX_WINDOWS) {
+            candidates[count] = w;
             count += 1;
         }
     }
     if (count == 0) return null;
 
+    const f_center_x = f.frame.x + f.frame.w / 2;
+    const f_center_y = f.frame.y + f.frame.h / 2;
+
+    var best: ?Window = null;
+    var best_dist: f64 = std.math.inf(f64);
+
+    for (candidates[0..count]) |c| {
+        const c_center_x = c.frame.x + c.frame.w / 2;
+        const c_center_y = c.frame.y + c.frame.h / 2;
+
+        const in_direction = switch (dir) {
+            .west => c_center_x < f_center_x,
+            .east => c_center_x > f_center_x,
+            .north => c_center_y < f_center_y,
+            .south => c_center_y > f_center_y,
+        };
+        if (!in_direction) continue;
+
+        const dist = @abs(c_center_x - f_center_x) + @abs(c_center_y - f_center_y);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best = c;
+        }
+    }
+
+    if (best) |b| return b.id;
+
     const use_x = dir == .west or dir == .east;
     const want_last = dir == .west or dir == .north;
 
-    std.mem.sort(Window, visible[0..count], use_x, struct {
+    std.mem.sort(Window, candidates[0..count], use_x, struct {
         fn cmp(use_x_inner: bool, a: Window, b: Window) bool {
             return if (use_x_inner) a.frame.x < b.frame.x else a.frame.y < b.frame.y;
         }
     }.cmp);
 
-    return if (want_last) visible[count - 1].id else visible[0].id;
+    return if (want_last) candidates[count - 1].id else candidates[0].id;
 }
 
 fn navigate_to_edge(allocator: std.mem.Allocator, dir: Direction) void {
