@@ -22,3 +22,4 @@ const impl = switch (builtin.os.tag) {
 
 pub const getWindows = impl.getWindows;
 pub const focusWindow = impl.focusWindow;
+pub const activateApp = impl.activateApp;

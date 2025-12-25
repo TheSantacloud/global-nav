@@ -1,5 +1,17 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const platform = @import("platform.zig");
+
+const is_debug = builtin.mode == .Debug;
+
+fn debugTimer() ?std.time.Timer {
+    if (is_debug) return std.time.Timer.start() catch null;
+    return null;
+}
+
+fn debugLog(comptime fmt: []const u8, args: anytype) void {
+    if (is_debug) std.debug.print(fmt, args);
+}
 
 const Direction = enum {
     west,
@@ -20,6 +32,8 @@ const Direction = enum {
 const MAX_WINDOWS = 64;
 
 pub fn main() !void {
+    var timer = debugTimer();
+
     var args = std.process.args();
     _ = args.skip();
     const dir_arg = args.next() orelse return;
@@ -27,12 +41,29 @@ pub fn main() !void {
 
     var window_buf: [MAX_WINDOWS]platform.Window = undefined;
     const windows = platform.getWindows(&window_buf) catch return;
+    const t1 = if (timer) |*t| t.lap() else 0;
+
     if (windows.len == 0) return;
 
     const focused = windows[0];
     if (find_target(windows, focused, dir)) |t| {
-        _ = platform.focusWindow(t);
+        var win_count: usize = 0;
+        for (windows) |w| {
+            if (w.pid == t.pid) win_count += 1;
+        }
+
+        if (win_count == 1) {
+            _ = platform.activateApp(t.pid);
+        } else {
+            _ = platform.focusWindow(t);
+        }
+        const t2 = if (timer) |*tm| tm.lap() else 0;
         navigate_to_edge(t.app, dir);
+        debugLog("getWindows: {d:.1}ms, focus: {d:.1}ms, total: {d:.1}ms\n", .{
+            @as(f64, @floatFromInt(t1)) / 1_000_000,
+            @as(f64, @floatFromInt(t2)) / 1_000_000,
+            @as(f64, @floatFromInt(t1 + t2)) / 1_000_000,
+        });
     } else {
         navigate_to_edge(focused.app, dir);
     }

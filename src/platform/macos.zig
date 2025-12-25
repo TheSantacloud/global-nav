@@ -43,9 +43,7 @@ pub fn getWindows(out: []Window) ![]Window {
 
         if (std.mem.eql(u8, app, "yabai") or std.mem.eql(u8, app, "borders")) continue;
 
-        // NOTE: use window order - first layer-0 window is focused
         const is_focused = first_window;
-
         first_window = false;
 
         out[out_count] = .{
@@ -59,6 +57,12 @@ pub fn getWindows(out: []Window) ![]Window {
     }
 
     return out[0..out_count];
+}
+
+pub fn activateApp(pid: i32) bool {
+    var psn: c.ProcessSerialNumber = undefined;
+    if (c.GetProcessForPID(@intCast(pid), &psn) != 0) return false;
+    return c.SetFrontProcessWithOptions(&psn, c.kSetFrontProcessFrontWindowOnly) == 0;
 }
 
 extern fn _AXUIElementGetWindow(c.AXUIElementRef, *c.CGWindowID) c.AXError;
@@ -78,15 +82,13 @@ pub fn focusWindow(window: Window) bool {
 
     for (0..win_count) |i| {
         const win_ref: c.AXUIElementRef = @ptrCast(c.CFArrayGetValueAtIndex(windows_array, @intCast(i)));
-
         var wid: c.CGWindowID = 0;
         if (_AXUIElementGetWindow(win_ref, &wid) == c.kAXErrorSuccess and wid == window.id) {
             _ = c.AXUIElementPerformAction(win_ref, cfstr("AXRaise"));
-            _ = c.AXUIElementSetAttributeValue(app_ref, cfstr("AXFrontmost"), c.kCFBooleanTrue);
+            _ = activateApp(window.pid);
             return true;
         }
     }
-
     return false;
 }
 
