@@ -1,4 +1,5 @@
 const builtin = @import("builtin");
+const build_options = @import("build_options");
 
 pub const Window = struct {
     id: u32,
@@ -16,7 +17,10 @@ pub const Frame = struct {
 };
 
 const impl = switch (builtin.os.tag) {
-    .macos => @import("platform/macos.zig"),
+    .macos => switch (build_options.backend) {
+        .native => @import("platform/macos.zig"),
+        .yabai => @import("platform/yabai.zig"),
+    },
     else => @compileError("Unsupported OS"),
 };
 
