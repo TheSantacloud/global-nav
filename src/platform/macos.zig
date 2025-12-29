@@ -115,3 +115,7 @@ fn getDictStringBuf(dict: c.CFDictionaryRef, key: c.CFStringRef, buf: []u8) ?[]c
     if (c.CFStringGetCString(cf_str, buf.ptr, @intCast(buf.len), c.kCFStringEncodingUTF8) == 0) return null;
     return std.mem.sliceTo(@as([*:0]const u8, @ptrCast(buf.ptr)), 0);
 }
+
+pub fn navigate(_: platform.Direction) ?[]const u8 {
+    return null;
+}

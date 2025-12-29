@@ -24,6 +24,9 @@ const impl = switch (builtin.os.tag) {
     else => @compileError("Unsupported OS"),
 };
 
+pub const Direction = enum { west, east, north, south };
+
 pub const getWindows = impl.getWindows;
 pub const focusWindow = impl.focusWindow;
 pub const activateApp = impl.activateApp;
+pub const navigate = impl.navigate;

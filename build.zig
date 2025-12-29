@@ -4,7 +4,7 @@ const Backend = enum { native, yabai };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
+    const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode") orelse .ReleaseFast;
     const backend = b.option(Backend, "backend", "Window manager backend (native or yabai)") orelse .native;
 
     const exe = b.addExecutable(.{

@@ -1,48 +1,23 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const platform = @import("platform.zig");
-
-const is_debug = builtin.mode == .Debug;
-
-fn debugTimer() ?std.time.Timer {
-    if (is_debug) return std.time.Timer.start() catch null;
-    return null;
-}
-
-fn debugLog(comptime fmt: []const u8, args: anytype) void {
-    if (is_debug) std.debug.print(fmt, args);
-}
-
-const Direction = enum {
-    west,
-    east,
-    north,
-    south,
-
-    fn tmuxEdge(self: Direction) []const u8 {
-        return switch (self) {
-            .west => "{right}",
-            .east => "{left}",
-            .north => "{bottom}",
-            .south => "{top}",
-        };
-    }
-};
+const Direction = platform.Direction;
 
 const MAX_WINDOWS = 64;
 
 pub fn main() !void {
-    var timer = debugTimer();
-
     var args = std.process.args();
     _ = args.skip();
-    const dir_arg = args.next() orelse return;
-    const dir = std.meta.stringToEnum(Direction, dir_arg) orelse return;
+    const dir = std.meta.stringToEnum(Direction, args.next() orelse return) orelse return;
 
+    // Fast path: platform handles navigation directly (yabai)
+    if (platform.navigate(dir)) |app| {
+        navigate_to_edge(app, dir);
+        return;
+    }
+
+    // Default path: query windows and find target geometrically (native)
     var window_buf: [MAX_WINDOWS]platform.Window = undefined;
     const windows = platform.getWindows(&window_buf) catch return;
-    const t1 = if (timer) |*t| t.lap() else 0;
-
     if (windows.len == 0) return;
 
     const focused = windows[0];
@@ -51,19 +26,12 @@ pub fn main() !void {
         for (windows) |w| {
             if (w.pid == t.pid) win_count += 1;
         }
-
         if (win_count == 1) {
             _ = platform.activateApp(t.pid);
         } else {
             _ = platform.focusWindow(t);
         }
-        const t2 = if (timer) |*tm| tm.lap() else 0;
         navigate_to_edge(t.app, dir);
-        debugLog("getWindows: {d:.1}ms, focus: {d:.1}ms, total: {d:.1}ms\n", .{
-            @as(f64, @floatFromInt(t1)) / 1_000_000,
-            @as(f64, @floatFromInt(t2)) / 1_000_000,
-            @as(f64, @floatFromInt(t1 + t2)) / 1_000_000,
-        });
     } else {
         navigate_to_edge(focused.app, dir);
     }
@@ -153,7 +121,13 @@ fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
 fn navigate_to_edge(app: []const u8, dir: Direction) void {
     if (!std.mem.eql(u8, app, "Ghostty")) return;
 
-    var child = std.process.Child.init(&.{ "tmux", "select-pane", "-t", dir.tmuxEdge() }, std.heap.page_allocator);
+    const tmux_target = switch (dir) {
+        .west => "{right}",
+        .east => "{left}",
+        .north => "{bottom}",
+        .south => "{top}",
+    };
+    var child = std.process.Child.init(&.{ "tmux", "select-pane", "-t", tmux_target }, std.heap.page_allocator);
     _ = child.spawn() catch {};
 }
 

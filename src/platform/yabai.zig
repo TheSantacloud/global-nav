@@ -1,138 +1,108 @@
 const std = @import("std");
 const platform = @import("../platform.zig");
 const Window = platform.Window;
-const Frame = platform.Frame;
 
-const MAX_WINDOWS = 64;
 const MAX_APP_NAME = 128;
-const BUF_SIZE = 64 * 1024;
+const BUF_SIZE = 16 * 1024;
 
-var app_name_storage: [MAX_WINDOWS][MAX_APP_NAME]u8 = undefined;
-var query_buf: [BUF_SIZE]u8 = undefined;
+var buf: [BUF_SIZE]u8 = undefined;
+var app_buf: [MAX_APP_NAME]u8 = undefined;
 
 const YabaiWindow = struct {
     id: i64,
-    pid: i64,
     app: []const u8,
-    @"has-focus": bool,
     @"is-visible": bool,
-    @"is-floating": bool,
-    frame: struct { x: f64, y: f64, w: f64, h: f64 },
+    frame: struct { x: f64, y: f64 },
 };
 
-fn addWindow(out: []Window, count: *usize, w: YabaiWindow) void {
-    const app_len = @min(w.app.len, MAX_APP_NAME - 1);
-    @memcpy(app_name_storage[count.*][0..app_len], w.app[0..app_len]);
-    app_name_storage[count.*][app_len] = 0;
-
-    out[count.*] = .{
-        .id = @intCast(w.id),
-        .pid = @intCast(w.pid),
-        .app = app_name_storage[count.*][0..app_len],
-        .frame = .{ .x = w.frame.x, .y = w.frame.y, .w = w.frame.w, .h = w.frame.h },
-        .is_focused = w.@"has-focus",
-    };
-    count.* += 1;
-}
-
-var focused_buf: [16 * 1024]u8 = undefined;
-
-pub fn getWindows(out: []Window) ![]Window {
-    const focused_id = getFocusedWindowId();
-
-    var fba = std.heap.FixedBufferAllocator.init(&query_buf);
+pub fn navigate(dir: platform.Direction) ?[]const u8 {
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
     const allocator = fba.allocator();
 
-    const result = std.process.Child.run(.{
+    const dir_str = switch (dir) {
+        .west => "west",
+        .east => "east",
+        .north => "north",
+        .south => "south",
+    };
+
+    const focus_result = std.process.Child.run(.{
         .allocator = allocator,
-        .argv = &.{ "yabai", "-m", "query", "--windows" },
-    }) catch return out[0..0];
+        .argv = &.{ "yabai", "-m", "window", "--focus", dir_str },
+    }) catch return null;
 
-    if (result.term != .Exited or result.term.Exited != 0) return out[0..0];
-
-    const parsed = std.json.parseFromSlice([]const YabaiWindow, allocator, result.stdout, .{
-        .ignore_unknown_fields = true,
-    }) catch return out[0..0];
-
-    var out_count: usize = 0;
-
-    // Focused window first (main.zig expects windows[0] to be focused)
-    if (focused_id) |fid| {
-        for (parsed.value) |w| {
-            if (w.id != fid) continue;
-            if (!w.@"is-visible") continue;
-            addWindow(out, &out_count, w);
-            break;
+    // If directional focus failed, wrap to opposite edge
+    if (focus_result.term != .Exited or focus_result.term.Exited != 0) {
+        fba.reset();
+        if (findEdgeWindow(allocator, dir)) |id| {
+            var id_buf: [32]u8 = undefined;
+            const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch return null;
+            fba.reset();
+            _ = std.process.Child.run(.{
+                .allocator = allocator,
+                .argv = &.{ "yabai", "-m", "window", "--focus", id_str },
+            }) catch return null;
         }
     }
 
-    for (parsed.value) |w| {
-        if (out_count >= out.len) break;
-        if (focused_id != null and w.id == focused_id.?) continue;
-        if (!w.@"is-visible") continue;
-        addWindow(out, &out_count, w);
-    }
+    fba.reset();
 
-    return out[0..out_count];
+    // Query the now-focused window
+    const query_result = std.process.Child.run(.{
+        .allocator = allocator,
+        .argv = &.{ "yabai", "-m", "query", "--windows", "--window" },
+    }) catch return null;
+
+    if (query_result.term != .Exited or query_result.term.Exited != 0) return null;
+
+    const parsed = std.json.parseFromSlice(YabaiWindow, allocator, query_result.stdout, .{
+        .ignore_unknown_fields = true,
+    }) catch return null;
+
+    const app_len = @min(parsed.value.app.len, MAX_APP_NAME - 1);
+    @memcpy(app_buf[0..app_len], parsed.value.app[0..app_len]);
+
+    return app_buf[0..app_len];
 }
 
-fn getFocusedWindowId() ?i64 {
-    var fba = std.heap.FixedBufferAllocator.init(&focused_buf);
-
+fn findEdgeWindow(allocator: std.mem.Allocator, dir: platform.Direction) ?i64 {
     const result = std.process.Child.run(.{
-        .allocator = fba.allocator(),
-        .argv = &.{ "yabai", "-m", "query", "--windows", "--window" },
+        .allocator = allocator,
+        .argv = &.{ "yabai", "-m", "query", "--windows", "--space" },
     }) catch return null;
 
     if (result.term != .Exited or result.term.Exited != 0) return null;
 
-    const parsed = std.json.parseFromSlice(YabaiWindow, fba.allocator(), result.stdout, .{
+    const parsed = std.json.parseFromSlice([]const YabaiWindow, allocator, result.stdout, .{
         .ignore_unknown_fields = true,
     }) catch return null;
 
-    return parsed.value.id;
-}
-
-pub fn focusWindow(window: Window) bool {
-    var id_buf: [32]u8 = undefined;
-    const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{window.id}) catch return false;
-
-    var cmd_buf: [4096]u8 = undefined;
-    var fba = std.heap.FixedBufferAllocator.init(&cmd_buf);
-
-    const result = std.process.Child.run(.{
-        .allocator = fba.allocator(),
-        .argv = &.{ "yabai", "-m", "window", "--focus", id_str },
-    }) catch return false;
-
-    return result.term == .Exited and result.term.Exited == 0;
-}
-
-pub fn activateApp(pid: i32) bool {
-    var fba = std.heap.FixedBufferAllocator.init(&focused_buf);
-    const allocator = fba.allocator();
-
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
-        .argv = &.{ "yabai", "-m", "query", "--windows" },
-    }) catch return false;
-
-    if (result.term != .Exited or result.term.Exited != 0) return false;
-
-    const parsed = std.json.parseFromSlice([]const YabaiWindow, allocator, result.stdout, .{
-        .ignore_unknown_fields = true,
-    }) catch return false;
-
+    var best: ?YabaiWindow = null;
     for (parsed.value) |w| {
-        if (w.pid == pid and w.@"is-visible") {
-            return focusWindow(.{
-                .id = @intCast(w.id),
-                .pid = @intCast(w.pid),
-                .app = "",
-                .frame = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
-                .is_focused = false,
-            });
+        if (!w.@"is-visible") continue;
+        if (best == null) {
+            best = w;
+            continue;
         }
+        const dominated = switch (dir) {
+            .east => w.frame.x < best.?.frame.x, // want smallest x (leftmost)
+            .west => w.frame.x > best.?.frame.x, // want largest x (rightmost)
+            .south => w.frame.y < best.?.frame.y, // want smallest y (topmost)
+            .north => w.frame.y > best.?.frame.y, // want largest y (bottommost)
+        };
+        if (dominated) best = w;
     }
+    return if (best) |b| b.id else null;
+}
+
+pub fn getWindows(out: []Window) ![]Window {
+    return out[0..0];
+}
+
+pub fn focusWindow(_: Window) bool {
+    return false;
+}
+
+pub fn activateApp(_: i32) bool {
     return false;
 }
