@@ -9,13 +9,11 @@ pub fn main() !void {
     _ = args.skip();
     const dir = std.meta.stringToEnum(Direction, args.next() orelse return) orelse return;
 
-    // Fast path: platform handles navigation directly (yabai)
     if (platform.navigate(dir)) |app| {
         navigate_to_edge(app, dir);
         return;
     }
 
-    // Default path: query windows and find target geometrically (native)
     var window_buf: [MAX_WINDOWS]platform.Window = undefined;
     const windows = platform.getWindows(&window_buf) catch return;
     if (windows.len == 0) return;
@@ -39,25 +37,34 @@ pub fn main() !void {
 
 fn find_target(windows: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     var candidates: [MAX_WINDOWS]platform.Window = undefined;
-    var count: usize = 0;
+    const count = filter_candidates(windows, focused, &candidates);
+    if (count == 0) return null;
 
+    return find_nearest(candidates[0..count], focused, dir) orelse
+        find_wrap_target(candidates[0..count], focused, dir);
+}
+
+fn filter_candidates(windows: []const platform.Window, focused: platform.Window, out: *[MAX_WINDOWS]platform.Window) usize {
+    var count: usize = 0;
     for (windows) |w| {
         if (w.is_focused) continue;
         if (isHiddenUnder(w, focused)) continue;
         if (count < MAX_WINDOWS) {
-            candidates[count] = w;
+            out[count] = w;
             count += 1;
         }
     }
-    if (count == 0) return null;
+    return count;
+}
 
+fn find_nearest(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     const f_center_x = focused.frame.x + focused.frame.w / 2;
     const f_center_y = focused.frame.y + focused.frame.h / 2;
 
     var best: ?platform.Window = null;
     var best_dist: f64 = std.math.inf(f64);
 
-    for (candidates[0..count]) |c| {
+    for (candidates) |c| {
         const c_center_x = c.frame.x + c.frame.w / 2;
         const c_center_y = c.frame.y + c.frame.h / 2;
 
@@ -75,16 +82,17 @@ fn find_target(windows: []const platform.Window, focused: platform.Window, dir: 
             best = c;
         }
     }
+    return best;
+}
 
-    if (best) |b| return b;
-
+fn find_wrap_target(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     const use_x = dir == .west or dir == .east;
     const want_last = dir == .west or dir == .north;
 
     var wrap_candidates: [MAX_WINDOWS]platform.Window = undefined;
     var wrap_count: usize = 0;
 
-    for (candidates[0..count]) |cand| {
+    for (candidates) |cand| {
         const dominated = if (use_x)
             cand.frame.y + cand.frame.h <= focused.frame.y or cand.frame.y >= focused.frame.y + focused.frame.h
         else
