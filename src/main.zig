@@ -8,9 +8,10 @@ pub fn main() !void {
     var args = std.process.args();
     _ = args.skip();
     const dir = std.meta.stringToEnum(Direction, args.next() orelse return) orelse return;
+    const terminal_app = args.next() orelse "Ghostty";
 
     if (platform.navigate(dir)) |app| {
-        navigate_to_edge(app, dir);
+        navigateToEdge(app, dir, terminal_app);
         return;
     }
 
@@ -19,7 +20,7 @@ pub fn main() !void {
     if (windows.len == 0) return;
 
     const focused = windows[0];
-    if (find_target(windows, focused, dir)) |t| {
+    if (findTarget(windows, focused, dir)) |t| {
         var win_count: usize = 0;
         for (windows) |w| {
             if (w.pid == t.pid) win_count += 1;
@@ -29,22 +30,22 @@ pub fn main() !void {
         } else {
             _ = platform.focusWindow(t);
         }
-        navigate_to_edge(t.app, dir);
+        navigateToEdge(t.app, dir, terminal_app);
     } else {
-        navigate_to_edge(focused.app, dir);
+        navigateToEdge(focused.app, dir, terminal_app);
     }
 }
 
-fn find_target(windows: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
+fn findTarget(windows: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     var candidates: [MAX_WINDOWS]platform.Window = undefined;
-    const count = filter_candidates(windows, focused, &candidates);
+    const count = filterCandidates(windows, focused, &candidates);
     if (count == 0) return null;
 
-    return find_nearest(candidates[0..count], focused, dir) orelse
-        find_wrap_target(candidates[0..count], focused, dir);
+    return findNearest(candidates[0..count], focused, dir) orelse
+        findWrapTarget(candidates[0..count], focused, dir);
 }
 
-fn filter_candidates(windows: []const platform.Window, focused: platform.Window, out: *[MAX_WINDOWS]platform.Window) usize {
+fn filterCandidates(windows: []const platform.Window, focused: platform.Window, out: *[MAX_WINDOWS]platform.Window) usize {
     var count: usize = 0;
     for (windows) |w| {
         if (w.is_focused) continue;
@@ -57,7 +58,7 @@ fn filter_candidates(windows: []const platform.Window, focused: platform.Window,
     return count;
 }
 
-fn find_nearest(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
+fn findNearest(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     const f_center_x = focused.frame.x + focused.frame.w / 2;
     const f_center_y = focused.frame.y + focused.frame.h / 2;
 
@@ -85,7 +86,7 @@ fn find_nearest(candidates: []const platform.Window, focused: platform.Window, d
     return best;
 }
 
-fn find_wrap_target(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
+fn findWrapTarget(candidates: []const platform.Window, focused: platform.Window, dir: Direction) ?platform.Window {
     const use_x = dir == .west or dir == .east;
     const want_last = dir == .west or dir == .north;
 
@@ -126,8 +127,8 @@ fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
         w.frame.y + w.frame.h <= f.frame.y + f.frame.h;
 }
 
-fn navigate_to_edge(app: []const u8, dir: Direction) void {
-    if (!std.mem.eql(u8, app, "Ghostty")) return;
+fn navigateToEdge(app: []const u8, dir: Direction, terminal_app: []const u8) void {
+    if (!std.mem.eql(u8, app, terminal_app)) return;
 
     const tmux_target = switch (dir) {
         .west => "{right}",
@@ -145,28 +146,28 @@ fn win(id: u32, x: f64, y: f64, focused: bool) platform.Window {
 
 test "finds nearest window in direction" {
     const windows = &[_]platform.Window{ win(1, 200, 0, true), win(2, 0, 0, false), win(3, 400, 0, false) };
-    try std.testing.expectEqual(3, find_target(windows, windows[0], .east).?.id);
-    try std.testing.expectEqual(2, find_target(windows, windows[0], .west).?.id);
+    try std.testing.expectEqual(3, findTarget(windows, windows[0], .east).?.id);
+    try std.testing.expectEqual(2, findTarget(windows, windows[0], .west).?.id);
 }
 
 test "wraps to opposite edge when no window in direction" {
     const windows = &[_]platform.Window{ win(1, 0, 0, true), win(2, 200, 0, false) };
-    try std.testing.expectEqual(2, find_target(windows, windows[0], .west).?.id);
+    try std.testing.expectEqual(2, findTarget(windows, windows[0], .west).?.id);
 }
 
 test "ignores windows completely hidden under focused" {
     const windows = &[_]platform.Window{ win(1, 100, 100, true), win(2, 100, 100, false), win(3, 300, 100, false) };
-    try std.testing.expectEqual(3, find_target(windows, windows[0], .east).?.id);
-    try std.testing.expectEqual(3, find_target(windows, windows[0], .west).?.id);
+    try std.testing.expectEqual(3, findTarget(windows, windows[0], .east).?.id);
+    try std.testing.expectEqual(3, findTarget(windows, windows[0], .west).?.id);
 }
 
 test "returns null when no candidates" {
     const windows = &[_]platform.Window{win(1, 100, 0, true)};
-    try std.testing.expectEqual(null, find_target(windows, windows[0], .east));
+    try std.testing.expectEqual(null, findTarget(windows, windows[0], .east));
 }
 
 test "does not wrap to windows on different axis" {
     const windows = &[_]platform.Window{ win(1, 200, 0, true), win(2, 0, 0, false) };
-    try std.testing.expectEqual(null, find_target(windows, windows[0], .north));
-    try std.testing.expectEqual(null, find_target(windows, windows[0], .south));
+    try std.testing.expectEqual(null, findTarget(windows, windows[0], .north));
+    try std.testing.expectEqual(null, findTarget(windows, windows[0], .south));
 }

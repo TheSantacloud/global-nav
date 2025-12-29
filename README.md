@@ -14,11 +14,11 @@ zig build -Dbackend=yabai    # yabai backend
 ## usage
 
 ```bash
-global-nav east   # focus window to the east
-global-nav west   # focus window to the west
-global-nav north  # focus window to the north
-global-nav south  # focus window to the south
+global-nav <direction> [terminal_app]
 ```
+
+- `direction`: east, west, north, south
+- `terminal_app`: app name for tmux integration (default: "Ghostty")
 
 wraps around when at screen edge.
 

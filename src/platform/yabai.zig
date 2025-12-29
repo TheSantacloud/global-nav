@@ -19,49 +19,53 @@ pub fn navigate(dir: platform.Direction) ?[]const u8 {
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     const allocator = fba.allocator();
 
+    if (!tryDirectFocus(allocator, dir)) {
+        fba.reset();
+        wrapToEdge(allocator, dir);
+    }
+
+    fba.reset();
+    return queryFocusedApp(allocator);
+}
+
+fn tryDirectFocus(allocator: std.mem.Allocator, dir: platform.Direction) bool {
     const dir_str = switch (dir) {
         .west => "west",
         .east => "east",
         .north => "north",
         .south => "south",
     };
-
-    const focus_result = std.process.Child.run(.{
+    const result = std.process.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "yabai", "-m", "window", "--focus", dir_str },
-    }) catch return null;
+    }) catch return false;
+    return result.term == .Exited and result.term.Exited == 0;
+}
 
-    // If directional focus failed, wrap to opposite edge
-    if (focus_result.term != .Exited or focus_result.term.Exited != 0) {
-        fba.reset();
-        if (findEdgeWindow(allocator, dir)) |id| {
-            var id_buf: [32]u8 = undefined;
-            const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch return null;
-            fba.reset();
-            _ = std.process.Child.run(.{
-                .allocator = allocator,
-                .argv = &.{ "yabai", "-m", "window", "--focus", id_str },
-            }) catch return null;
-        }
-    }
+fn wrapToEdge(allocator: std.mem.Allocator, dir: platform.Direction) void {
+    const id = findEdgeWindow(allocator, dir) orelse return;
+    var id_buf: [32]u8 = undefined;
+    const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch return;
+    _ = std.process.Child.run(.{
+        .allocator = allocator,
+        .argv = &.{ "yabai", "-m", "window", "--focus", id_str },
+    }) catch {};
+}
 
-    fba.reset();
-
-    // Query the now-focused window
-    const query_result = std.process.Child.run(.{
+fn queryFocusedApp(allocator: std.mem.Allocator) ?[]const u8 {
+    const result = std.process.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "yabai", "-m", "query", "--windows", "--window" },
     }) catch return null;
 
-    if (query_result.term != .Exited or query_result.term.Exited != 0) return null;
+    if (result.term != .Exited or result.term.Exited != 0) return null;
 
-    const parsed = std.json.parseFromSlice(YabaiWindow, allocator, query_result.stdout, .{
+    const parsed = std.json.parseFromSlice(YabaiWindow, allocator, result.stdout, .{
         .ignore_unknown_fields = true,
     }) catch return null;
 
     const app_len = @min(parsed.value.app.len, MAX_APP_NAME - 1);
     @memcpy(app_buf[0..app_len], parsed.value.app[0..app_len]);
-
     return app_buf[0..app_len];
 }
 
@@ -85,10 +89,10 @@ fn findEdgeWindow(allocator: std.mem.Allocator, dir: platform.Direction) ?i64 {
             continue;
         }
         const dominated = switch (dir) {
-            .east => w.frame.x < best.?.frame.x, // want smallest x (leftmost)
-            .west => w.frame.x > best.?.frame.x, // want largest x (rightmost)
-            .south => w.frame.y < best.?.frame.y, // want smallest y (topmost)
-            .north => w.frame.y > best.?.frame.y, // want largest y (bottommost)
+            .east => w.frame.x < best.?.frame.x,
+            .west => w.frame.x > best.?.frame.x,
+            .south => w.frame.y < best.?.frame.y,
+            .north => w.frame.y > best.?.frame.y,
         };
         if (dominated) best = w;
     }

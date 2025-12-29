@@ -13,7 +13,7 @@ local directions = {
 }
 
 local function focus(dir)
-	vim.fn.system(M.config.binary_path .. " " .. dir)
+	vim.fn.system(M.config.binary_path .. " " .. dir .. " " .. M.config.terminal_app)
 end
 
 local function navigate(dir)
