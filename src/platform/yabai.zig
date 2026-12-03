@@ -12,53 +12,54 @@ const YabaiWindow = struct {
     id: i64,
     app: []const u8,
     @"is-visible": bool,
-    frame: struct { x: f64, y: f64 },
+    @"has-focus": bool,
+    frame: struct { x: f64, y: f64, w: f64, h: f64 },
 };
 
-pub fn navigate(dir: platform.Direction) ?[]const u8 {
+pub fn navigate(io: std.Io, dir: platform.Direction) ?platform.Navigation {
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     const allocator = fba.allocator();
 
-    if (!tryDirectFocus(allocator, dir)) {
+    var switched = tryDirectFocus(io, allocator, dir);
+    if (!switched) {
         fba.reset();
-        wrapToEdge(allocator, dir);
+        switched = wrapToEdge(io, allocator, dir);
     }
 
     fba.reset();
-    return queryFocusedApp(allocator);
+    const app = queryFocusedApp(io, allocator) orelse return null;
+    return .{ .app = app, .switched = switched };
 }
 
-fn tryDirectFocus(allocator: std.mem.Allocator, dir: platform.Direction) bool {
+fn tryDirectFocus(io: std.Io, allocator: std.mem.Allocator, dir: platform.Direction) bool {
     const dir_str = switch (dir) {
         .west => "west",
         .east => "east",
         .north => "north",
         .south => "south",
     };
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = std.process.run(allocator, io, .{
         .argv = &.{ "yabai", "-m", "window", "--focus", dir_str },
     }) catch return false;
-    return result.term == .Exited and result.term.Exited == 0;
+    return result.term.success();
 }
 
-fn wrapToEdge(allocator: std.mem.Allocator, dir: platform.Direction) void {
-    const id = findEdgeWindow(allocator, dir) orelse return;
+fn wrapToEdge(io: std.Io, allocator: std.mem.Allocator, dir: platform.Direction) bool {
+    const id = findEdgeWindow(io, allocator, dir) orelse return false;
     var id_buf: [32]u8 = undefined;
-    const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch return;
-    _ = std.process.Child.run(.{
-        .allocator = allocator,
+    const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch return false;
+    const result = std.process.run(allocator, io, .{
         .argv = &.{ "yabai", "-m", "window", "--focus", id_str },
-    }) catch {};
+    }) catch return false;
+    return result.term.success();
 }
 
-fn queryFocusedApp(allocator: std.mem.Allocator) ?[]const u8 {
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+fn queryFocusedApp(io: std.Io, allocator: std.mem.Allocator) ?[]const u8 {
+    const result = std.process.run(allocator, io, .{
         .argv = &.{ "yabai", "-m", "query", "--windows", "--window" },
     }) catch return null;
 
-    if (result.term != .Exited or result.term.Exited != 0) return null;
+    if (!result.term.success()) return null;
 
     const parsed = std.json.parseFromSlice(YabaiWindow, allocator, result.stdout, .{
         .ignore_unknown_fields = true,
@@ -69,32 +70,43 @@ fn queryFocusedApp(allocator: std.mem.Allocator) ?[]const u8 {
     return app_buf[0..app_len];
 }
 
-fn findEdgeWindow(allocator: std.mem.Allocator, dir: platform.Direction) ?i64 {
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+fn findEdgeWindow(io: std.Io, allocator: std.mem.Allocator, dir: platform.Direction) ?i64 {
+    const result = std.process.run(allocator, io, .{
         .argv = &.{ "yabai", "-m", "query", "--windows", "--space" },
     }) catch return null;
 
-    if (result.term != .Exited or result.term.Exited != 0) return null;
+    if (!result.term.success()) return null;
 
     const parsed = std.json.parseFromSlice([]const YabaiWindow, allocator, result.stdout, .{
         .ignore_unknown_fields = true,
     }) catch return null;
 
+    var focused: ?YabaiWindow = null;
+    for (parsed.value) |w| {
+        if (w.@"has-focus") focused = w;
+    }
+    const f = focused orelse return null;
+
+    // wrap only within the focused window's row/column
     var best: ?YabaiWindow = null;
     for (parsed.value) |w| {
-        if (!w.@"is-visible") continue;
-        if (best == null) {
+        if (!w.@"is-visible" or w.@"has-focus") continue;
+        const aligned = switch (dir) {
+            .west, .east => w.frame.y < f.frame.y + f.frame.h and w.frame.y + w.frame.h > f.frame.y,
+            .north, .south => w.frame.x < f.frame.x + f.frame.w and w.frame.x + w.frame.w > f.frame.x,
+        };
+        if (!aligned) continue;
+        const b = best orelse {
             best = w;
             continue;
-        }
-        const dominated = switch (dir) {
-            .east => w.frame.x < best.?.frame.x,
-            .west => w.frame.x > best.?.frame.x,
-            .south => w.frame.y < best.?.frame.y,
-            .north => w.frame.y > best.?.frame.y,
         };
-        if (dominated) best = w;
+        const better = switch (dir) {
+            .east => w.frame.x < b.frame.x,
+            .west => w.frame.x > b.frame.x,
+            .south => w.frame.y < b.frame.y,
+            .north => w.frame.y > b.frame.y,
+        };
+        if (better) best = w;
     }
     return if (best) |b| b.id else null;
 }

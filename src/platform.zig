@@ -26,6 +26,13 @@ const impl = switch (builtin.os.tag) {
 
 pub const Direction = enum { west, east, north, south };
 
+/// Result of a backend that moves focus itself.
+pub const Navigation = struct {
+    app: []const u8,
+    /// Whether focus moved to another window.
+    switched: bool,
+};
+
 pub const getWindows = impl.getWindows;
 pub const focusWindow = impl.focusWindow;
 pub const activateApp = impl.activateApp;

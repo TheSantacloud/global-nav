@@ -3,10 +3,7 @@ const platform = @import("../platform.zig");
 const Window = platform.Window;
 const Frame = platform.Frame;
 
-const c = @cImport({
-    @cInclude("CoreGraphics/CoreGraphics.h");
-    @cInclude("ApplicationServices/ApplicationServices.h");
-});
+const c = @import("c");
 
 const MAX_WINDOWS = 64;
 const MAX_APP_NAME = 128;
@@ -116,6 +113,6 @@ fn getDictStringBuf(dict: c.CFDictionaryRef, key: c.CFStringRef, buf: []u8) ?[]c
     return std.mem.sliceTo(@as([*:0]const u8, @ptrCast(buf.ptr)), 0);
 }
 
-pub fn navigate(_: platform.Direction) ?[]const u8 {
+pub fn navigate(_: std.Io, _: platform.Direction) ?platform.Navigation {
     return null;
 }

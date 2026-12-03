@@ -1,17 +1,23 @@
 const std = @import("std");
 const platform = @import("platform.zig");
+const tmux = @import("tmux.zig");
 const Direction = platform.Direction;
 
 const MAX_WINDOWS = 64;
 
-pub fn main() !void {
-    var args = std.process.args();
+pub fn main(init: std.process.Init) !void {
+    const ctx: Context = .{
+        .io = init.io,
+        .arena = init.arena.allocator(),
+        .in_tmux = init.environ_map.contains("TMUX"),
+    };
+    var args = init.minimal.args.iterate();
     _ = args.skip();
     const dir = std.meta.stringToEnum(Direction, args.next() orelse return) orelse return;
     const terminal_app = args.next() orelse "Ghostty";
 
-    if (platform.navigate(dir)) |app| {
-        navigateToEdge(app, dir, terminal_app);
+    if (platform.navigate(ctx.io, dir)) |nav| {
+        navigateToEdge(ctx, nav.app, dir, terminal_app, nav.switched);
         return;
     }
 
@@ -30,9 +36,9 @@ pub fn main() !void {
         } else {
             _ = platform.focusWindow(t);
         }
-        navigateToEdge(t.app, dir, terminal_app);
+        navigateToEdge(ctx, t.app, dir, terminal_app, true);
     } else {
-        navigateToEdge(focused.app, dir, terminal_app);
+        navigateToEdge(ctx, focused.app, dir, terminal_app, false);
     }
 }
 
@@ -63,6 +69,7 @@ fn findNearest(candidates: []const platform.Window, focused: platform.Window, di
     const f_center_y = focused.frame.y + focused.frame.h / 2;
 
     var best: ?platform.Window = null;
+    var best_aligned = false;
     var best_dist: f64 = std.math.inf(f64);
 
     for (candidates) |c| {
@@ -77,8 +84,11 @@ fn findNearest(candidates: []const platform.Window, focused: platform.Window, di
         };
         if (!in_direction) continue;
 
+        // a window sharing the focused row/column beats a closer diagonal one
+        const aligned = overlapsAcross(c, focused, dir);
         const dist = @abs(c_center_x - f_center_x) + @abs(c_center_y - f_center_y);
-        if (dist < best_dist) {
+        if ((aligned and !best_aligned) or (aligned == best_aligned and dist < best_dist)) {
+            best_aligned = aligned;
             best_dist = dist;
             best = c;
         }
@@ -94,12 +104,7 @@ fn findWrapTarget(candidates: []const platform.Window, focused: platform.Window,
     var wrap_count: usize = 0;
 
     for (candidates) |cand| {
-        const dominated = if (use_x)
-            cand.frame.y + cand.frame.h <= focused.frame.y or cand.frame.y >= focused.frame.y + focused.frame.h
-        else
-            cand.frame.x + cand.frame.w <= focused.frame.x or cand.frame.x >= focused.frame.x + focused.frame.w;
-
-        if (!dominated and wrap_count < MAX_WINDOWS) {
+        if (overlapsAcross(cand, focused, dir) and wrap_count < MAX_WINDOWS) {
             wrap_candidates[wrap_count] = cand;
             wrap_count += 1;
         }
@@ -120,6 +125,14 @@ fn findWrapTarget(candidates: []const platform.Window, focused: platform.Window,
     return if (want_last) wrap_candidates[wrap_count - 1] else wrap_candidates[0];
 }
 
+/// Whether `w` overlaps `f` on the axis perpendicular to `dir`.
+fn overlapsAcross(w: platform.Window, f: platform.Window, dir: Direction) bool {
+    return switch (dir) {
+        .west, .east => w.frame.y < f.frame.y + f.frame.h and w.frame.y + w.frame.h > f.frame.y,
+        .north, .south => w.frame.x < f.frame.x + f.frame.w and w.frame.x + w.frame.w > f.frame.x,
+    };
+}
+
 fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
     return w.frame.x >= f.frame.x and
         w.frame.y >= f.frame.y and
@@ -127,17 +140,15 @@ fn isHiddenUnder(w: platform.Window, f: platform.Window) bool {
         w.frame.y + w.frame.h <= f.frame.y + f.frame.h;
 }
 
-fn navigateToEdge(app: []const u8, dir: Direction, terminal_app: []const u8) void {
-    if (!std.mem.eql(u8, app, terminal_app)) return;
+const Context = struct {
+    io: std.Io,
+    arena: std.mem.Allocator,
+    in_tmux: bool,
+};
 
-    const tmux_target = switch (dir) {
-        .west => "{right}",
-        .east => "{left}",
-        .north => "{bottom}",
-        .south => "{top}",
-    };
-    var child = std.process.Child.init(&.{ "tmux", "select-pane", "-t", tmux_target }, std.heap.page_allocator);
-    _ = child.spawn() catch {};
+fn navigateToEdge(ctx: Context, app: []const u8, dir: Direction, terminal_app: []const u8, switched: bool) void {
+    if (!std.mem.eql(u8, app, terminal_app)) return;
+    tmux.selectEdgePane(ctx.io, ctx.arena, dir, switched, ctx.in_tmux);
 }
 
 fn win(id: u32, x: f64, y: f64, focused: bool) platform.Window {
@@ -170,4 +181,18 @@ test "does not wrap to windows on different axis" {
     const windows = &[_]platform.Window{ win(1, 200, 0, true), win(2, 0, 0, false) };
     try std.testing.expectEqual(null, findTarget(windows, windows[0], .north));
     try std.testing.expectEqual(null, findTarget(windows, windows[0], .south));
+}
+
+test "prefers aligned window over closer diagonal one" {
+    const windows = &[_]platform.Window{ win(1, 0, 0, true), win(2, 150, 200, false), win(3, 500, 0, false) };
+    try std.testing.expectEqual(3, findTarget(windows, windows[0], .east).?.id);
+}
+
+test "falls back to diagonal window when none is aligned" {
+    const windows = &[_]platform.Window{ win(1, 0, 0, true), win(2, 150, 200, false) };
+    try std.testing.expectEqual(2, findTarget(windows, windows[0], .east).?.id);
+}
+
+test {
+    _ = tmux;
 }
